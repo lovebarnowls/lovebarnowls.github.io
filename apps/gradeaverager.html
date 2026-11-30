@@ -22,6 +22,8 @@ button{cursor:pointer}button.p{background:var(--acc);color:#fff;border-color:var
 .strands{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:6px}
 .strands label{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-radius:6px;cursor:pointer}
 .strands label:hover{background:var(--hi)}
+.strands label.hide{display:none}
+.tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}.tools input{flex:1;min-width:200px}.cnt{color:var(--mute);font-size:13px}
 .strands small{display:block;color:var(--mute)}
 .warn{background:var(--nrbg);color:var(--nr);padding:8px 12px;border-radius:8px;margin-top:10px;display:none}
 .scroll{overflow-x:auto}
@@ -133,14 +135,29 @@ function strandSub(s){return short(s.assessment)+' · '+s.capability.replace(/^D
 function renderGroups(){
   $('groups').innerHTML=groups.map((g,gi)=>`<div class="grp"><header>
     <input type="text" value="${esc(g.name)}" data-n="${gi}" class="gname"><button data-del="${gi}">Remove</button></header>
-    <div class="strands">${strands().map(s=>`<label><input type="checkbox" data-g="${gi}" data-s="${s.id}" ${g.sel.has(s.id)?'checked':''}><span>${esc(strandLabel(s))}<small>${esc(strandSub(s))}</small></span></label>`).join('')||'<span class="hint">No strands found.</span>'}</div></div>`).join('');
+    <div class="tools"><input type="text" class="gfilter" data-f="${gi}" placeholder="Type to filter strands (ticks are kept)" value="${esc(g.filter||'')}">
+    <button data-all="${gi}">Tick shown</button><button data-none="${gi}">Untick shown</button><span class="cnt"></span></div>
+    <div class="strands">${strands().map(s=>`<label data-t="${esc((s.indicator+' '+s.assessment+' '+s.capability).toLowerCase())}"><input type="checkbox" data-g="${gi}" data-s="${s.id}" ${g.sel.has(s.id)?'checked':''}><span>${esc(strandLabel(s))}<small>${esc(strandSub(s))}</small></span></label>`).join('')||'<span class="hint">No strands found.</span>'}</div></div>`).join('');
+  groups.forEach((g,gi)=>applyFilter(gi));
+}
+function applyFilter(gi){
+  const box=$('groups').children[gi];if(!box)return;
+  const words=(groups[gi].filter||'').toLowerCase().split(/\s+/).filter(Boolean);
+  box.querySelectorAll('.strands label').forEach(l=>l.classList.toggle('hide',!words.every(w=>l.dataset.t.includes(w))));
+  box.querySelector('.cnt').textContent=groups[gi].sel.size+' ticked';
 }
 $('groups').addEventListener('input',e=>{
-  if(e.target.classList.contains('gname')){groups[e.target.dataset.n].name=e.target.value;renderResults()}});
+  if(e.target.classList.contains('gname')){groups[e.target.dataset.n].name=e.target.value;renderResults()}
+  if(e.target.classList.contains('gfilter')){groups[e.target.dataset.f].filter=e.target.value;applyFilter(+e.target.dataset.f)}});
 $('groups').addEventListener('change',e=>{
-  const t=e.target;if(t.dataset.s){const g=groups[t.dataset.g];t.checked?g.sel.add(t.dataset.s):g.sel.delete(t.dataset.s);renderResults()}});
+  const t=e.target;if(t.dataset.s){const g=groups[t.dataset.g];t.checked?g.sel.add(t.dataset.s):g.sel.delete(t.dataset.s);applyFilter(+t.dataset.g);renderResults()}});
 $('groups').addEventListener('click',e=>{
-  if(e.target.dataset.del!==undefined){groups.splice(+e.target.dataset.del,1);renderGroups();renderResults()}});
+  const d=e.target.dataset;
+  if(d.del!==undefined){groups.splice(+d.del,1);renderGroups();renderResults()}
+  const gi=d.all!==undefined?+d.all:d.none!==undefined?+d.none:-1;
+  if(gi>=0){const box=$('groups').children[gi];
+    box.querySelectorAll('.strands label:not(.hide) input').forEach(c=>{c.checked=d.all!==undefined;d.all!==undefined?groups[gi].sel.add(c.dataset.s):groups[gi].sel.delete(c.dataset.s)});
+    applyFilter(gi);renderResults()}});
 $('addg').onclick=()=>{groups.push({name:'New area',re:null,sel:new Set()});renderGroups();renderResults()};
 $('scale').onchange=()=>D&&renderResults();
 $('showstr').onchange=()=>D&&renderResults();
