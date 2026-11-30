@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Report Splitter</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#667085;--line:#d9dde5;--acc:#2f5fd0;--warn:#a15c00;--warnbg:#fff4de;--ok:#1b7a3d}
+@media(prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d222b;--ink:#e8ebf1;--mute:#98a1b3;--line:#323946;--acc:#7da2ff;--warn:#f2b45a;--warnbg:#3a2e14;--ok:#58c27d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,Segoe UI,sans-serif}
+main{max-width:920px;margin:0 auto;padding:24px 16px 60px}h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 20px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+#drop{border:2px dashed var(--line);text-align:center;padding:36px 16px;cursor:pointer}#drop.over{border-color:var(--acc)}
+button{font:inherit;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.row label{display:flex;gap:6px;align-items:center}
+input[type=number]{width:60px;font:inherit;padding:4px}
+.warns{background:var(--warnbg);color:var(--warn);border-radius:8px;padding:10px 14px;margin-bottom:16px}.warns ul{margin:4px 0 0;padding-left:20px}
+.doc h3{margin:0 0 8px;font-size:16px}.doc h3 span{color:var(--mute);font-weight:400;font-size:13px}
+.st{display:flex;gap:10px;align-items:center;padding:5px 0;border-top:1px solid var(--line)}.st .n{flex:1}.st .pg{color:var(--mute);font-size:13px;width:90px}
+.st.w .n{color:var(--warn)}.st select{font:inherit;max-width:110px}.tot{font-weight:600}.good{color:var(--ok)}.bad{color:var(--warn)}
+.hide{display:none}#msg{color:var(--mute);margin-top:8px}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body><main>
+<h1>Report Splitter</h1>
+<p class="sub">Splits a whole year level report PDF into documents of several students. Everything happens in this browser; nothing is uploaded.</p>
+
+<div id="s1" class="box"><div id="drop"><strong>Drop the report PDF here</strong><br>or click to choose a file</div>
+<input id="file" type="file" accept="application/pdf" class="hide"><div id="msg"></div></div>
+
+<div id="s2" class="hide">
+ <div class="box row">
+  <label>Up to <input id="size" type="number" min="2" max="20" value="7"> students per document</label>
+  <label><input id="sort" type="checkbox"> Sort by surname (otherwise file order)</label>
+ </div>
+ <div id="warns"></div>
+ <div class="box tot" id="tot"></div>
+ <div id="docs"></div>
+ <div class="row"><button id="back">Looks wrong, go back</button><button id="go" class="pri">Confirm and create PDFs</button><span id="prog" class="sub"></span></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let srcBytes,fileName='',students=[],orphans=[],totalPages=0,docs=[];
+
+if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const drop=$('drop');
+drop.onclick=()=>$('file').click();
+$('file').onchange=e=>e.target.files[0]&&scan(e.target.files[0]);
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');e.dataTransfer.files[0]&&scan(e.dataTransfer.files[0])};
+
+async function scan(file){
+  const msg=$('msg');
+  if(!window.pdfjsLib||!window.PDFLib||!window.JSZip){msg.textContent='The required libraries did not load. Please check the internet connection and reload.';return}
+  try{
+    fileName=file.name;msg.textContent='Reading file...';
+    const buf=await file.arrayBuffer();srcBytes=new Uint8Array(buf.slice(0));
+    const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;
+    totalPages=pdf.numPages;const pages=[];
+    for(let p=1;p<=totalPages;p++){
+      msg.textContent=`Scanning page ${p} of ${totalPages}...`;
+      const tc=await(await pdf.getPage(p)).getTextContent();
+      const t=tc.items.map(i=>i.str).join(' ').replace(/\s+/g,' ');
+      const m=t.match(/Student(?: Name)?:\s*(.+?)\s+Year Level:\s*(\w+)/i);
+      const pm=t.match(/Page\s+(\d+)\s+of\s+(\d+)/i);
+      pages.push({p,name:m?m[1].trim():null,year:m?m[2]:'',cover:/Semester\s*\d+\s*Report/i.test(t)&&/Student:/i.test(t),of:pm?+pm[2]:null});
+    }
+    students=[];orphans=[];let cur=null;
+    for(const g of pages){
+      if(!g.name){cur?cur.pages.push(g.p):orphans.push(g.p);if(cur)cur.unnamed.push(g.p);continue}
+      if(!cur||cur.name!==g.name||(g.cover&&cur.hasCover)){cur={name:g.name,year:g.year,pages:[],unnamed:[],of:null,hasCover:false};students.push(cur)}
+      cur.pages.push(g.p);if(g.cover)cur.hasCover=true;if(g.of)cur.of=g.of;
+    }
+    for(const s of students){
+      const w=s.name.split(' ').filter(x=>x===x.toUpperCase()&&/[A-Z]/.test(x));
+      s.sur=w.join(' ');s.given=s.name.split(' ').filter(x=>!w.includes(x)).join(' ');
+      s.label=s.sur?`${s.sur}, ${s.given}`:s.name;
+    }
+    $('s1').classList.add('hide');$('s2').classList.remove('hide');batch();
+  }catch(e){msg.textContent='Could not read that PDF: '+e.message}
+}
+
+function batch(){
+  const size=Math.max(2,+$('size').value||7);
+  let order=students.map((_,i)=>i);
+  if($('sort').checked)order.sort((a,b)=>students[a].label.localeCompare(students[b].label));
+  const k=Math.max(1,Math.ceil(order.length/size)),base=Math.floor(order.length/k),extra=order.length%k;
+  docs=[];let i=0;
+  for(let d=0;d<k;d++){const c=base+(d<extra?1:0);docs.push(order.slice(i,i+c));i+=c}
+  render();
+}
+$('size').oninput=batch;$('sort').onchange=batch;
+
+function render(){
+  docs=docs.filter(d=>d.length);
+  const counts={};students.forEach(s=>counts[s.pages.length]=(counts[s.pages.length]||0)+1);
+  const common=+Object.keys(counts).sort((a,b)=>counts[b]-counts[a])[0];
+  const names={};students.forEach(s=>names[s.name]=(names[s.name]||0)+1);
+  const w=[];
+  students.forEach(s=>{
+    s.flags=[];
+    if(s.pages.length!==common)s.flags.push(`${s.pages.length} pages (most reports have ${common})`);
+    if(s.of&&s.of!==s.pages.length)s.flags.push(`footer says ${s.of} pages, found ${s.pages.length}`);
+    if(names[s.name]>1)s.flags.push('name appears more than once');
+    if(!s.sur)s.flags.push('surname not recognised');
+    if(s.unnamed.length)s.flags.push(`page(s) ${s.unnamed.join(', ')} had no name`);
+    if(s.flags.length)w.push(`<li><b>${esc(s.label)}</b>: ${esc(s.flags.join('; '))}</li>`);
+  });
+  if(orphans.length)w.push(`<li>Page(s) ${orphans.join(', ')} are before the first student and will not be included.</li>`);
+  $('warns').innerHTML=w.length?`<div class="warns"><b>Please check before confirming</b><ul>${w.join('')}</ul></div>`:'';
+  const assigned=docs.flat().reduce((a,i)=>a+students[i].pages.length,0);
+  const ok=assigned===totalPages;
+  $('tot').innerHTML=`${students.length} students, ${totalPages} pages detected, ${assigned} assigned <span class="${ok?'good':'bad'}">${ok?'(all accounted for)':'(some pages are not assigned)'}</span>`;
+  $('docs').innerHTML=docs.map((d,di)=>{
+    const pgs=d.reduce((a,i)=>a+students[i].pages.length,0);
+    return `<div class="box doc"><h3>Document ${di+1} <span>${d.length} students, ${pgs} pages</span></h3>`+d.map(i=>{
+      const s=students[i];
+      return `<div class="st ${s.flags.length?'w':''}"><span class="n">${esc(s.label)}${s.flags.length?' (!)':''}</span><span class="pg">pp. ${s.pages[0]}-${s.pages[s.pages.length-1]}</span>
+      <select data-i="${i}" data-d="${di}">${docs.map((_,x)=>`<option value="${x}" ${x===di?'selected':''}>Doc ${x+1}</option>`).join('')}</select></div>`}).join('')+'</div>';
+  }).join('');
+  document.querySelectorAll('#docs select').forEach(sel=>sel.onchange=()=>{
+    const i=+sel.dataset.i,from=+sel.dataset.d,to=+sel.value;
+    docs[from]=docs[from].filter(x=>x!==i);docs[to].push(i);
+    if(!$('sort').checked)docs[to].sort((a,b)=>a-b);else docs[to].sort((a,b)=>students[a].label.localeCompare(students[b].label));
+    render();
+  });
+}
+
+$('back').onclick=()=>{$('s2').classList.add('hide');$('s1').classList.remove('hide');$('msg').textContent='';$('file').value=''};
+
+$('go').onclick=async()=>{
+  const btn=$('go');btn.disabled=true;
+  try{
+    docs=docs.filter(d=>d.length);
+    const src=await PDFLib.PDFDocument.load(srcBytes),zip=new JSZip(),csv=['Document,File,Student,Year,First page,Last page'];
+    const yrs={};students.forEach(s=>yrs[s.year]=(yrs[s.year]||0)+1);
+    const yr=Object.keys(yrs).sort((a,b)=>yrs[b]-yrs[a])[0]||'';
+    const clean=x=>x.replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'');
+    for(let d=0;d<docs.length;d++){
+      $('prog').textContent=`Creating document ${d+1} of ${docs.length}...`;
+      const out=await PDFLib.PDFDocument.create();
+      const idx=docs[d].flatMap(i=>students[i].pages.map(p=>p-1));
+      (await out.copyPages(src,idx)).forEach(pg=>out.addPage(pg));
+      const a=students[docs[d][0]],b=students[docs[d][docs[d].length-1]];
+      const nm=`Year${yr}_Batch${String(d+1).padStart(2,'0')}_${clean(a.sur||a.name)}${docs[d].length>1?'-to-'+clean(b.sur||b.name):''}.pdf`;
+      zip.file(nm,await out.save());
+      docs[d].forEach(i=>{const s=students[i];csv.push([d+1,nm,s.label,s.year,s.pages[0],s.pages[s.pages.length-1]].map(v=>`"${String(v).replace(/"/g,'""')}"`).join(','))});
+    }
+    zip.file('index.csv',csv.join('\r\n'));
+    $('prog').textContent='Packaging ZIP...';
+    const blob=await zip.generateAsync({type:'blob'});
+    const link=document.createElement('a');link.href=URL.createObjectURL(blob);
+    link.download=fileName.replace(/\.pdf$/i,'')+'_split.zip';link.click();
+    $('prog').textContent=`Done: ${docs.length} PDFs and an index.csv in the ZIP.`;
+  }catch(e){$('prog').textContent='Something went wrong: '+e.message}
+  btn.disabled=false;
+};
+</script>
+</body>
+</html>
