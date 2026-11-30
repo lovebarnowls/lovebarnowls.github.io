@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schoolbox Grade Averager</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--mute:#667085;--line:#dfe3ea;--acc:#2b5fd9;--accbg:#e8eefc;--nr:#b42318;--nrbg:#fdecea;--hi:#f1f5ff}
+@media (prefers-color-scheme:dark){:root{--bg:#15181e;--card:#1e222b;--ink:#e8ebf0;--mute:#9aa3b2;--line:#323846;--acc:#7da2ff;--accbg:#26304a;--nr:#ff9b8f;--nrbg:#3a2220;--hi:#232a3b}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--ink);padding:20px}
+.wrap{max-width:1200px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}
+.sub{color:var(--mute);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.row{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+select,input[type=text],button{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink)}
+button{cursor:pointer}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button:hover{filter:brightness(.95)}
+.grp{border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+.grp header{display:flex;gap:10px;align-items:center;margin-bottom:8px}
+.grp header input{flex:1;font-weight:600}
+.strands{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:6px}
+.strands label{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-radius:6px;cursor:pointer}
+.strands label:hover{background:var(--hi)}
+.strands small{display:block;color:var(--mute)}
+.warn{background:var(--nrbg);color:var(--nr);padding:8px 12px;border-radius:8px;margin-top:10px;display:none}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
+th{font-size:12px;color:var(--mute);font-weight:600;vertical-align:bottom;white-space:normal;min-width:90px}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:var(--card)}
+td.g{background:var(--accbg);font-weight:700}td.o{background:var(--accbg);font-weight:700;border-left:2px solid var(--acc)}
+td.s{color:var(--mute)}
+.nr{color:var(--nr);background:var(--nrbg);border-radius:5px;padding:1px 7px;font-weight:600}
+.pts{color:var(--mute);font-weight:400;font-size:12px}
+.hint{color:var(--mute);font-size:13px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Schoolbox Grade Averager</h1>
+<p class="sub">Upload a Schoolbox rubric markbook export, choose the strands to combine, and copy the results back into your reports. Everything runs in your browser; no student data is uploaded anywhere.</p>
+
+<div class="card">
+  <div class="row">
+    <label>1. CSV file <input type="file" id="file" accept=".csv,text/csv"></label>
+    <label>2. Scale
+      <select id="scale"><option value="primary">Primary (5-point)</option><option value="secondary">Secondary (15-point)</option></select>
+    </label>
+  </div>
+  <div class="warn" id="warn"></div>
+</div>
+
+<div class="card hide" id="setup">
+  <h2>3. Choose the strands to average</h2>
+  <p class="hint" style="margin-top:0">Each box below is one reporting area. Tick the strands (individual criteria) that feed into it. The capability mark rows are ignored because they are roll-ups of the criteria. Rename the areas, or add more, for other subjects. The overall is the average of the area grades.</p>
+  <div id="groups"></div>
+  <button id="addg">+ Add area</button>
+</div>
+
+<div class="card hide" id="out">
+  <div class="row" style="justify-content:space-between;margin-bottom:10px">
+    <h2 style="margin:0">Results</h2>
+    <div class="row">
+      <label class="hint"><input type="checkbox" id="showstr" checked> Show individual strand columns</label>
+      <button id="copy" class="p">Copy table</button>
+      <button id="dl">Download CSV</button>
+    </div>
+  </div>
+  <div class="scroll"><table id="tbl"></table></div>
+  <p class="hint">Blank cells count as NR and average as 0. Each area is the average of its strands, rounded (0.5 and above goes up). The overall is the average of the rounded area grades, rounded the same way, so it matches what is keyed in. Students with no grades anywhere in the file are ignored.</p>
+</div>
+</div>
+
+<script>
+const PRIMARY=['Emerging','Developing','Demonstrating','Advancing','Extending'];
+const SECONDARY=[];['E','D','C','B','A'].forEach(l=>['-','','+'].forEach(s=>SECONDARY.push(l+s)));
+const SCALES={primary:PRIMARY,secondary:SECONDARY};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rnd=x=>Math.floor(x+0.5+1e-9);
+let D=null, groups=[], unknown=0, lastTable=[];
+
+function parseCSV(t){
+  const rows=[];let row=[],cur='',q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c=='"'){if(t[i+1]=='"'){cur+='"';i++}else q=false}else cur+=c}
+    else if(c=='"')q=true;
+    else if(c==','){row.push(cur);cur=''}
+    else if(c=='\n'||c=='\r'){if(c=='\r'&&t[i+1]=='\n')i++;row.push(cur);rows.push(row);row=[];cur=''}
+    else cur+=c}
+  if(cur!==''||row.length){row.push(cur);rows.push(row)}
+  return rows;
+}
+const clean=s=>(s||'').replace(/[\u00a0\ufeff]/g,' ').trim();
+function colName(i){let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s}
+
+function load(buf){
+  let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){t=new TextDecoder('windows-1252').decode(buf)}
+  const raw=parseCSV(t).map(r=>r.map(clean));
+  const head=raw[0]||[];
+  const metaNames=['assessment','rubric','capability','indicator'];
+  let idx={};head.forEach((h,i)=>{const k=h.toLowerCase();if(metaNames.includes(k)&&!(k in idx))idx[k]=i});
+  const first=Math.max(-1,...Object.values(idx))+1||4;
+  const body=raw.slice(1).filter(r=>r.some(Boolean));
+  const keep=[];
+  for(let c=first;c<head.length;c++){
+    if(body.some(r=>r[c]))keep.push(c);
+  }
+  const students=keep.map(c=>({col:c,name:head[c]||('Student (column '+colName(c)+')')}));
+  const get=(r,k,d)=>r[idx[k]!==undefined?idx[k]:d]||'';
+  const rows=[];
+  body.forEach((r,n)=>{
+    const vals=students.map(s=>r[s.col]||'');
+    if(!vals.some(Boolean))return; // gunk: no grades
+    const ind=get(r,'indicator',3);
+    rows.push({id:'r'+n,assessment:get(r,'assessment',0),capability:get(r,'capability',2),indicator:ind,isMark:/capability mark/i.test(ind),vals});
+  });
+  D={students,rows};
+  const kn=/knowledge|understanding/i,pp=/process|production/i;
+  groups=[{name:'Knowledge and Understanding (KU)',re:kn,sel:new Set()},{name:'Process and Production Skills (PPS)',re:pp,sel:new Set()}];
+  autoSelect();
+  $('setup').classList.remove('hide');$('out').classList.remove('hide');
+  renderGroups();renderResults();
+}
+function autoSelect(){groups.forEach(g=>{g.sel=new Set();if(g.re)strands().forEach(s=>{if(g.re.test(s.capability))g.sel.add(s.id)})})}
+function strands(){return D?D.rows.filter(r=>!r.isMark):[]}
+function short(a){return a.replace(/^summative assessment\s*-\s*/i,'').replace(/^formative assessment\s*-\s*/i,'')}
+function strandLabel(s){const t=s.indicator||'(no description)';return t.length>90?t.slice(0,88)+'…':t}
+function strandSub(s){return short(s.assessment)+' · '+s.capability.replace(/^Digital Technologies\s*/i,'')}
+
+function renderGroups(){
+  $('groups').innerHTML=groups.map((g,gi)=>`<div class="grp"><header>
+    <input type="text" value="${esc(g.name)}" data-n="${gi}" class="gname"><button data-del="${gi}">Remove</button></header>
+    <div class="strands">${strands().map(s=>`<label><input type="checkbox" data-g="${gi}" data-s="${s.id}" ${g.sel.has(s.id)?'checked':''}><span>${esc(strandLabel(s))}<small>${esc(strandSub(s))}</small></span></label>`).join('')||'<span class="hint">No strands found.</span>'}</div></div>`).join('');
+}
+$('groups').addEventListener('input',e=>{
+  if(e.target.classList.contains('gname')){groups[e.target.dataset.n].name=e.target.value;renderResults()}});
+$('groups').addEventListener('change',e=>{
+  const t=e.target;if(t.dataset.s){const g=groups[t.dataset.g];t.checked?g.sel.add(t.dataset.s):g.sel.delete(t.dataset.s);renderResults()}});
+$('groups').addEventListener('click',e=>{
+  if(e.target.dataset.del!==undefined){groups.splice(+e.target.dataset.del,1);renderGroups();renderResults()}});
+$('addg').onclick=()=>{groups.push({name:'New area',re:null,sel:new Set()});renderGroups();renderResults()};
+$('scale').onchange=()=>D&&renderResults();
+$('showstr').onchange=()=>D&&renderResults();
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>load(r.result);r.readAsArrayBuffer(f)};
+
+function toPoints(raw,scale){
+  const s=clean(raw);if(!s||/^nr$/i.test(s))return null;
+  const max=SCALES[scale].length;
+  let m=s.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if(m){const x=+m[1],y=+m[2];return y===max?x:x/y*max}
+  const low=s.toLowerCase();
+  let i=PRIMARY.findIndex(n=>n.toLowerCase()===low);if(i>=0)return (i+1)/5*max;
+  i=SECONDARY.findIndex(n=>n.toLowerCase()===low);if(i>=0)return (i+1)/15*max;
+  if(/^\d+(\.\d+)?$/.test(s))return +s;
+  unknown++;return null;
+}
+const gradeName=(p,scale)=>{const sc=SCALES[scale];return p>=1?sc[Math.min(sc.length,p)-1]:'NR'};
+const cell=(p,scale,cls='')=>{const n=gradeName(p,scale);return n==='NR'?`<span class="nr">NR</span>`:esc(n)};
+
+function renderResults(){
+  if(!D)return;
+  const scale=$('scale').value,max=SCALES[scale].length;unknown=0;
+  const act=groups.map(g=>({g,list:strands().filter(s=>g.sel.has(s.id))}));
+  const showS=$('showstr').checked;
+  let head1=`<tr><th>Student</th>`;
+  act.forEach(a=>{if(showS)a.list.forEach(s=>head1+=`<th>${esc(strandLabel(s))}<br><span class="pts">${esc(short(s.assessment))}</span></th>`);head1+=`<th>${esc(a.g.name||'Area')}</th>`});
+  head1+=`<th>Overall</th></tr>`;
+  const csvHead=['Student'];act.forEach(a=>csvHead.push(a.g.name||'Area'));csvHead.push('Overall');
+  lastTable=[csvHead];
+  let body='';
+  D.students.forEach((st,si)=>{
+    let tr=`<tr><td>${esc(st.name)}</td>`;const gp=[];const plain=[st.name];
+    act.forEach(a=>{
+      const pts=a.list.map(s=>toPoints(s.vals[si],scale)||0);
+      if(showS)a.list.forEach((s,k)=>{const raw=toPoints(s.vals[si],scale);tr+=`<td class="s">${raw===null?'<span class="nr">NR</span>':esc(gradeName(rnd(raw),scale))}</td>`});
+      if(!pts.length){tr+=`<td class="g">–</td>`;plain.push('');return}
+      const avg=pts.reduce((x,y)=>x+y,0)/pts.length,r=rnd(avg);gp.push(r);
+      tr+=`<td class="g">${cell(r,scale)} <span class="pts">${avg.toFixed(2)}</span></td>`;plain.push(gradeName(r,scale));
+    });
+    if(gp.length){const oa=gp.reduce((x,y)=>x+y,0)/gp.length,o=rnd(oa);tr+=`<td class="o">${cell(o,scale)} <span class="pts">${oa.toFixed(2)}</span></td>`;plain.push(gradeName(o,scale))}
+    else{tr+=`<td class="o">–</td>`;plain.push('')}
+    lastTable.push(plain);body+=tr+'</tr>';
+  });
+  $('tbl').innerHTML=head1+body;
+  const w=$('warn');
+  if(unknown){w.style.display='block';w.textContent=unknown+' cell(s) held a value that was not recognised and were treated as NR.'}else w.style.display='none';
+}
+$('copy').onclick=async()=>{
+  const txt=lastTable.map(r=>r.join('\t')).join('\n');
+  try{await navigator.clipboard.writeText(txt)}catch(e){const a=document.createElement('textarea');a.value=txt;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}
+  $('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy table',1500)};
+$('dl').onclick=()=>{
+  const csv=lastTable.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='grade-averages.csv';a.click()};
+</script>
+</body>
+</html>
