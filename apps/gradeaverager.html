@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Schoolbox Grade Averager</title>
+<title>Schoolbox Grade Averager (blanks need investigating)</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--mute:#667085;--line:#dfe3ea;--acc:#2b5fd9;--accbg:#e8eefc;--nr:#b42318;--nrbg:#fdecea;--hi:#f1f5ff}
-@media (prefers-color-scheme:dark){:root{--bg:#15181e;--card:#1e222b;--ink:#e8ebf0;--mute:#9aa3b2;--line:#323846;--acc:#7da2ff;--accbg:#26304a;--nr:#ff9b8f;--nrbg:#3a2220;--hi:#232a3b}}
+:root{--inv:#8a5a00;--invbg:#fff4d6;--lat:#1d4ed8;--latbg:#e3ecff;--exe:#6d28d9;--exebg:#efe7fd;--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--mute:#667085;--line:#dfe3ea;--acc:#2b5fd9;--accbg:#e8eefc;--nr:#b42318;--nrbg:#fdecea;--hi:#f1f5ff}
+@media (prefers-color-scheme:dark){:root{--inv:#ffd27a;--invbg:#3d3012;--lat:#9db8ff;--latbg:#222e52;--exe:#c9aaff;--exebg:#2f2550;--bg:#15181e;--card:#1e222b;--ink:#e8ebf0;--mute:#9aa3b2;--line:#323846;--acc:#7da2ff;--accbg:#26304a;--nr:#ff9b8f;--nrbg:#3a2220;--hi:#232a3b}}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--ink);padding:20px}
 .wrap{max-width:1200px;margin:0 auto}
@@ -35,27 +35,38 @@ td.g{background:var(--accbg);font-weight:700}td.o{background:var(--accbg);font-w
 td.s{color:var(--mute)}
 .nr{color:var(--nr);background:var(--nrbg);border-radius:5px;padding:1px 7px;font-weight:600}
 .pts{color:var(--mute);font-weight:400;font-size:12px}
+.inv,.ex{border-radius:5px;padding:1px 7px;font-weight:600}.inv{color:var(--inv);background:var(--invbg)}.ex{color:var(--exe);background:var(--exebg)}
+select.st{font-size:12px;padding:2px 4px;margin:0;border-radius:5px;font-weight:600;border:0;cursor:pointer}
+.s-INV{color:var(--inv);background:var(--invbg)}.s-NR{color:var(--nr);background:var(--nrbg)}.s-LAT{color:var(--lat);background:var(--latbg)}.s-EXE{color:var(--exe);background:var(--exebg)}
+select.st.auto{outline:2px dotted currentColor;outline-offset:1px}
+td select{font-size:11px;padding:1px 3px;margin-top:3px;color:var(--mute)}
+#invbar{background:var(--invbg);color:var(--inv);margin:0 0 10px}
 .hint{color:var(--mute);font-size:13px}
 .hide{display:none}
 </style>
 </head>
 <body>
 <div class="wrap">
-<h1>Schoolbox Grade Averager</h1>
-<p class="sub">Upload a Schoolbox rubric markbook export, choose the strands to combine, and copy the results back into your reports. Everything runs in your browser; no student data is uploaded anywhere.</p>
+<h1>Schoolbox Grade Averager <span class="hint">(Head of School version)</span></h1>
+<p class="sub">Upload a Schoolbox rubric markbook export and choose the strands to combine. Choose whether blank cells default to Investigate or NR, then override any student or cell as NR, Investigate, LAT (late enrolled) or EXE (exempt). Everything runs in your browser; no student data is uploaded anywhere.</p>
 
 <div class="card">
   <div class="row">
-    <label>1. CSV file <input type="file" id="file" accept=".csv,text/csv"></label>
-    <label>2. Scale
+    <label>1. Rubric markbook CSV <input type="file" id="file" accept=".csv,text/csv"></label>
+    <label>2. Class markbook CSV (optional) <input type="file" id="file2" accept=".csv,text/csv"></label>
+    <label>3. Scale
       <select id="scale"><option value="primary">Primary (5-point)</option><option value="secondary">Secondary (15-point)</option></select>
+    </label>
+    <label>Blanks default to
+      <select id="def"><option value="INV">Investigate</option><option value="NR">NR (counts as 0)</option></select>
     </label>
   </div>
   <div class="warn" id="warn"></div>
+  <div class="hint" id="cminfo" style="margin-top:10px"></div>
 </div>
 
 <div class="card hide" id="setup">
-  <h2>3. Choose the strands to average</h2>
+  <h2>4. Choose the strands to average</h2>
   <p class="hint" style="margin-top:0">Each box below is one reporting area. Tick the strands (individual criteria) that feed into it. The capability mark rows are ignored because they are roll-ups of the criteria. Rename the areas, or add more, for other subjects. The overall is the average of the area grades.</p>
   <div id="groups"></div>
   <button id="addg">+ Add area</button>
@@ -67,11 +78,14 @@ td.s{color:var(--mute)}
     <div class="row">
       <label class="hint"><input type="checkbox" id="showstr" checked> Show individual strand columns</label>
       <button id="copy" class="p">Copy table</button>
-      <button id="dl">Download CSV</button>
+      <button id="dl">Download results CSV</button>
+      <button id="dlinv">Download investigate list</button>
     </div>
   </div>
+  <div class="warn" id="invbar"></div>
   <div class="scroll"><table id="tbl"></table></div>
-  <p class="hint">Blank cells count as NR and average as 0. Each area is the average of its strands, rounded (0.5 and above goes up). The overall is the average of the rounded area grades, rounded the same way, so it matches what is keyed in. Students with no grades anywhere in the file are ignored.</p>
+  <p class="hint">Blank cells follow the "Blanks default to" setting. Investigate holds back that student's area and overall results until the blank is resolved; NR counts as 0 in the average. Override any cell, or all of a student's blanks (for example a student who joined in Term 4), with the dropdown in the cell or the one under the name. LAT (late enrolled) and EXE (exempt) are left out of the average; if every strand in an area is LAT or EXE, the area shows that status instead of a grade. Each area is the average of its strands, rounded (0.5 and above goes up), but any result above 0 is at least the lowest grade, so only a true 0 shows as NR. The overall is the average of the rounded area grades. If a class markbook is loaded, each blank takes that student's status for the same assessment: Late Enrolled becomes LAT, Exempt becomes EXE and Not rated becomes NR. A blank with no status there (or a graded assessment with a missing criterion) follows the default. Anything set by hand overrides these. Changing the default re-applies it to every blank you have not overridden. Statuses are not saved if the page is closed or a new file is loaded, so export first. Every student with a name in the header is listed.</p>
+
 </div>
 </div>
 
@@ -81,7 +95,7 @@ const SECONDARY=[];['E','D','C','B','A'].forEach(l=>['-','','+'].forEach(s=>SECO
 const SCALES={primary:PRIMARY,secondary:SECONDARY};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const rnd=x=>Math.floor(x+0.5+1e-9);
+const rnd=x=>x<=0?0:Math.max(1,Math.floor(x+0.5+1e-9)); // 0 stays NR; anything above 0 is at least the lowest grade
 let D=null, groups=[], unknown=0, lastTable=[];
 
 function parseCSV(t){
@@ -108,7 +122,7 @@ function load(buf){
   const body=raw.slice(1).filter(r=>r.some(Boolean));
   const keep=[];
   for(let c=first;c<head.length;c++){
-    if(body.some(r=>r[c]))keep.push(c);
+    if(head[c]||body.some(r=>r[c]))keep.push(c); // named students stay even with no grades
   }
   const students=keep.map(c=>({col:c,name:head[c]||('Student (column '+colName(c)+')')}));
   const get=(r,k,d)=>r[idx[k]!==undefined?idx[k]:d]||'';
@@ -119,7 +133,7 @@ function load(buf){
     const ind=get(r,'indicator',3);
     rows.push({id:'r'+n,assessment:get(r,'assessment',0),capability:get(r,'capability',2),indicator:ind,isMark:/capability mark/i.test(ind),vals});
   });
-  D={students,rows};
+  D={students,rows};Object.keys(ST).forEach(k=>delete ST[k]);D.students.forEach(s=>s.key=nameKey(s.name));D.rows.forEach(r=>r.akey=akey(r.assessment));
   const kn=/knowledge|understanding/i,pp=/process|production/i;
   groups=[{name:'Knowledge and Understanding (KU)',re:kn,sel:new Set()},{name:'Process and Production Skills (PPS)',re:pp,sel:new Set()}];
   autoSelect();
@@ -160,6 +174,7 @@ $('groups').addEventListener('click',e=>{
     applyFilter(gi);renderResults()}});
 $('addg').onclick=()=>{groups.push({name:'New area',re:null,sel:new Set()});renderGroups();renderResults()};
 $('scale').onchange=()=>D&&renderResults();
+$('def').onchange=()=>D&&renderResults();
 $('showstr').onchange=()=>D&&renderResults();
 $('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>load(r.result);r.readAsArrayBuffer(f)};
 
@@ -177,41 +192,118 @@ function toPoints(raw,scale){
 const gradeName=(p,scale)=>{const sc=SCALES[scale];return p>=1?sc[Math.min(sc.length,p)-1]:'NR'};
 const cell=(p,scale,cls='')=>{const n=gradeName(p,scale);return n==='NR'?`<span class="nr">NR</span>`:esc(n)};
 
+let CM=null; // class markbook: {map: studentKey -> Map(assessKey -> LAT|EXE|NR|GRADE|null), cols, n}
+const decodeBuf=buf=>{try{return new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){return new TextDecoder('windows-1252').decode(buf)}};
+const nameKey=n=>String(n).toLowerCase().replace(/[\u2018\u2019`]/g,"'").split(/[\s,]+/).filter(Boolean).sort().join('|');
+const akey=a=>String(a).replace(/\([^()]*\)\s*$/,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const akeyMatch=(a,b)=>!!a&&!!b&&(a===b||a.startsWith(b)||b.startsWith(a));
+function cmStatus(v){const s=clean(v).toLowerCase();if(!s)return null;
+  if(/late/.test(s))return 'LAT';if(/exempt|excus/.test(s))return 'EXE';if(/not rated|^nr$|not submitted|no submission/.test(s))return 'NR';return 'GRADE'}
+function loadClass(buf){
+  const raw=parseCSV(decodeBuf(buf)).map(r=>r.map(clean));
+  const head=raw[0]||[],fi=head.findIndex(h=>/first name/i.test(h)),li=head.findIndex(h=>/last name/i.test(h));
+  if(fi<0||li<0){alert('That does not look like a class markbook export: no student first name and last name columns were found.');return}
+  const low=head.map(h=>h.toLowerCase()),cols=[];
+  head.forEach((h,i)=>{if(i===fi||i===li||/\((normalized|comment)\)\s*$/i.test(h))return;
+    if(low.includes((h+' (Normalized)').toLowerCase()))cols.push({i,akey:akey(h),name:h})});
+  const map=new Map();let n=0;
+  raw.slice(1).forEach(r=>{if(!r[fi]&&!r[li])return;
+    const m=new Map();cols.forEach(c=>m.set(c.akey,cmStatus(r[c.i])));map.set(nameKey(r[fi]+' '+r[li]),m);n++});
+  CM={map,cols,n};
+  if(D)renderResults();else $('cminfo').textContent='Class markbook read ('+n+' students, '+cols.length+' assessments). Now upload the rubric markbook.';
+}
+function autoFor(si,s){
+  if(!CM||!D)return null;const m=CM.map.get(D.students[si].key);if(!m)return null;
+  let v=m.get(s.akey);
+  if(v===undefined)for(const [k,x] of m)if(akeyMatch(k,s.akey)){v=x;break}
+  return v==='LAT'||v==='EXE'||v==='NR'?v:null}
+function baseFor(k){const p=k.split('|'),s=D.rows.find(r=>r.id===p[1]);return autoFor(+p[0],s)||$('def').value}
+$('file2').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>loadClass(r.result);r.readAsArrayBuffer(f)};
+const ST={}; // "studentIndex|rowId" -> NR | LAT | EXE ; absent means Investigate
+const CYC=['INV','NR','LAT','EXE'];
+let lastInv=[];
+function evalArea(a,si,scale){
+  const items=a.list.map(s=>{const raw=toPoints(s.vals[si],scale);if(raw!==null)return{t:'v',p:raw,s};const k=si+'|'+s.id,au=autoFor(si,s);return{t:ST[k]||au||$('def').value,s,auto:!ST[k]&&!!au}});
+  if(!items.length)return{k:'none',items};
+  if(items.some(i=>i.t==='INV'))return{k:'inv',items};
+  const c=items.filter(i=>i.t==='v'||i.t==='NR');
+  if(!c.length)return{k:'ex',label:[...new Set(items.map(i=>i.t))].join('/'),items};
+  const avg=c.reduce((x,i)=>x+(i.t==='v'?i.p:0),0)/c.length;
+  return{k:'g',avg,r:rnd(avg),items};
+}
+function show(o,scale){
+  if(o.k==='g')return cell(o.r,scale)+' <span class="pts">'+o.avg.toFixed(2)+'</span>';
+  if(o.k==='inv')return '<span class="inv">Investigate</span>';
+  if(o.k==='ex')return '<span class="ex">'+esc(o.label)+'</span>';
+  return '–';
+}
+function plain(o,scale){return o.k==='g'?gradeName(o.r,scale):o.k==='inv'?'Investigate':o.k==='ex'?o.label:''}
 function renderResults(){
   if(!D)return;
-  const scale=$('scale').value,max=SCALES[scale].length;unknown=0;
+  const scale=$('scale').value;unknown=0;
   const act=groups.map(g=>({g,list:strands().filter(s=>g.sel.has(s.id))}));
   const showS=$('showstr').checked;
-  let head1=`<tr><th>Student</th>`;
+  let head1='<tr><th>Student</th>';
   act.forEach(a=>{if(showS)a.list.forEach(s=>head1+=`<th>${esc(strandLabel(s))}<br><span class="pts">${esc(short(s.assessment))}</span></th>`);head1+=`<th>${esc(a.g.name||'Area')}</th>`});
-  head1+=`<th>Overall</th></tr>`;
-  const csvHead=['Student'];act.forEach(a=>csvHead.push(a.g.name||'Area'));csvHead.push('Overall');
-  lastTable=[csvHead];
-  let body='';
+  head1+='<th>Overall</th></tr>';
+  lastTable=[['Student',...act.map(a=>a.g.name||'Area'),'Overall']];
+  lastInv=[['Student','Area','Strand','Assessment','Status']];
+  const seen=new Set(),invStudents=new Set(),autoSeen=new Set(),ac={LAT:0,EXE:0,NR:0};let body='';
   D.students.forEach((st,si)=>{
-    let tr=`<tr><td>${esc(st.name)}</td>`;const gp=[];const plain=[st.name];
-    act.forEach(a=>{
-      const pts=a.list.map(s=>toPoints(s.vals[si],scale)||0);
-      if(showS)a.list.forEach((s,k)=>{const raw=toPoints(s.vals[si],scale);tr+=`<td class="s">${raw===null?'<span class="nr">NR</span>':esc(gradeName(rnd(raw),scale))}</td>`});
-      if(!pts.length){tr+=`<td class="g">–</td>`;plain.push('');return}
-      const avg=pts.reduce((x,y)=>x+y,0)/pts.length,r=rnd(avg);gp.push(r);
-      tr+=`<td class="g">${cell(r,scale)} <span class="pts">${avg.toFixed(2)}</span></td>`;plain.push(gradeName(r,scale));
+    const res=act.map(a=>evalArea(a,si,scale));
+    let tr=`<tr><td>${esc(st.name)}<br><select data-si="${si}"><option value="">Set all blanks to…</option><option value="INV">Investigate</option><option value="NR">NR</option><option value="LAT">LAT</option><option value="EXE">EXE</option></select></td>`;
+    res.forEach((o,ai)=>{
+      if(showS)o.items.forEach(i=>{
+        tr+=i.t==='v'?`<td class="s">${esc(gradeName(rnd(i.p),scale))}</td>`:`<td><select class="st s-${i.t}${i.auto?' auto':''}"${i.auto?' title="Filled from the class markbook"':''} data-k="${si}|${i.s.id}">${CYC.map(o=>`<option value="${o}"${o===i.t?' selected':''}>${o==='INV'?'Investigate':o}</option>`).join('')}</select></td>`});
+      o.items.forEach(i=>{if(i.auto){const k=si+'|'+i.s.id;if(!autoSeen.has(k)){autoSeen.add(k);ac[i.t]++}}if(i.t==='INV'){const k=si+'|'+i.s.id;invStudents.add(si);if(!seen.has(k)){seen.add(k);lastInv.push([st.name,act[ai].g.name||'Area',i.s.indicator,short(i.s.assessment),'Investigate'])}}});
+      tr+=`<td class="g">${show(o,scale)}</td>`;
     });
-    if(gp.length){const oa=gp.reduce((x,y)=>x+y,0)/gp.length,o=rnd(oa);tr+=`<td class="o">${cell(o,scale)} <span class="pts">${oa.toFixed(2)}</span></td>`;plain.push(gradeName(o,scale))}
-    else{tr+=`<td class="o">–</td>`;plain.push('')}
-    lastTable.push(plain);body+=tr+'</tr>';
+    let ov;const gs=res.filter(o=>o.k==='g'),exs=res.filter(o=>o.k==='ex');
+    if(res.some(o=>o.k==='inv'))ov={k:'inv'};
+    else if(gs.length){const avg=gs.reduce((x,o)=>x+o.r,0)/gs.length;ov={k:'g',avg,r:rnd(avg)}}
+    else if(exs.length)ov={k:'ex',label:[...new Set(exs.map(o=>o.label))].join('/')};
+    else ov={k:'none'};
+    tr+=`<td class="o">${show(ov,scale)}</td></tr>`;
+    lastTable.push([st.name,...res.map(o=>plain(o,scale)),plain(ov,scale)]);body+=tr;
   });
   $('tbl').innerHTML=head1+body;
+  const ib=$('invbar'),n=lastInv.length-1;
+  if(n){ib.style.display='block';ib.textContent=n+' blank cell(s) across '+invStudents.size+' student(s) are marked Investigate. Their area and overall results are held back until each is set to NR, LAT or EXE (use the dropdown in each cell, or the one under the student name to set all of their blanks).'}else ib.style.display='none';
+  const ci=$('cminfo');
+  if(CM){
+    const miss=D.students.filter(s=>!CM.map.has(s.key)).map(s=>s.name),ma=[...new Set(strands().filter(s=>!CM.cols.some(c=>akeyMatch(c.akey,s.akey))).map(s=>short(s.assessment)))];
+    ci.textContent='Class markbook read: '+CM.n+' students, '+CM.cols.length+' assessments. '+(D.students.length-miss.length)+' of '+D.students.length+' rubric students matched. Blanks filled automatically: '+ac.LAT+' LAT, '+ac.EXE+' EXE, '+ac.NR+' NR (dotted outline; change any with its dropdown).'+(miss.length?' Not found in the class markbook: '+miss.join('; ')+'.':'')+(ma.length?' No class markbook column matched: '+ma.join('; ')+'.':'');
+  }else ci.textContent='';
   const w=$('warn');
-  if(unknown){w.style.display='block';w.textContent=unknown+' cell(s) held a value that was not recognised and were treated as NR.'}else w.style.display='none';
+  if(unknown){w.style.display='block';w.textContent=unknown+' cell(s) held a value that was not recognised and were treated as blank.'}else w.style.display='none';
 }
+$('tbl').addEventListener('change',e=>{
+  const sel=e.target;
+  if(sel.dataset.k!==undefined){const k=sel.dataset.k,v=sel.value;v===baseFor(k)?delete ST[k]:ST[k]=v;renderResults();return}
+  if(sel.dataset.si===undefined)return;
+  const si=+sel.dataset.si,v=sel.value;if(!v)return;const scale=$('scale').value;
+  const all=new Map();groups.forEach(g=>strands().filter(s=>g.sel.has(s.id)).forEach(s=>all.set(s.id,s)));
+  all.forEach(s=>{if(toPoints(s.vals[si],scale)===null){const k=si+'|'+s.id;v===baseFor(k)?delete ST[k]:ST[k]=v}});
+  renderResults()});
 $('copy').onclick=async()=>{
   const txt=lastTable.map(r=>r.join('\t')).join('\n');
   try{await navigator.clipboard.writeText(txt)}catch(e){const a=document.createElement('textarea');a.value=txt;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}
   $('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy table',1500)};
-$('dl').onclick=()=>{
-  const csv=lastTable.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\r\n');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='grade-averages.csv';a.click()};
+function save(rows,name){
+  const csv='\ufeff'+rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+  try{
+    if(navigator.msSaveBlob){navigator.msSaveBlob(blob,name);return}
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.style.display='none';
+    document.body.appendChild(a);a.click();
+    setTimeout(()=>{a.remove();URL.revokeObjectURL(a.href)},1500);
+  }catch(e){}
+  const w=$('warn');w.style.display='block';
+  w.innerHTML='If no file appeared, your browser may be blocking downloads from this page. Use <b>Copy table</b> and paste into Excel or Google Sheets, or open this tool directly in Chrome or Edge from your Downloads folder rather than from inside another app.';
+  setTimeout(()=>{if(!unknown)w.style.display='none'},9000);
+}
+$('dl').onclick=()=>save(lastTable,'grade-averages.csv');
+$('dlinv').onclick=()=>{if(lastInv.length<2){alert('Nothing to investigate: every blank has been marked.');return}save(lastInv,'investigate-list.csv')};
 </script>
 </body>
 </html>
