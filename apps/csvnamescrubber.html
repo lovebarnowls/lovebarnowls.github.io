@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Name Scrubber (offline)</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f5;--fg:#1c2421;--mut:#5d6762;--card:#fff;--bd:#cfd6d1;--ac:#1d5c4a;--acfg:#fff;--warn:#8a4b00}
+@media(prefers-color-scheme:dark){:root{--bg:#161a18;--fg:#e8ece9;--mut:#9aa5a0;--card:#202522;--bd:#3a423e;--ac:#6cc4a6;--acfg:#10201a;--warn:#e0a45c}}
+*{box-sizing:border-box}
+body{font:15px/1.55 Georgia,"Times New Roman",serif;background:var(--bg);color:var(--fg);max-width:940px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:1.6rem;margin:0 0 4px}
+h2{font-size:1.15rem;margin:0 0 8px}
+p{margin:6px 0}
+.mut{color:var(--mut);font-size:.9rem}
+section{background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:16px;margin:16px 0}
+button,input,select{font:inherit}
+button{background:var(--ac);color:var(--acfg);border:0;border-radius:4px;padding:8px 16px;cursor:pointer}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+select{max-width:100%;background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:4px;padding:3px}
+.wrap{overflow-x:auto;margin:10px 0}
+table{border-collapse:collapse;font:13px/1.4 system-ui,sans-serif;min-width:100%}
+th,td{border:1px solid var(--bd);padding:4px 8px;text-align:left;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.warn{color:var(--warn)}
+.row{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0}
+.row label{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+#out p{margin:4px 0}
+</style>
+</head>
+<body>
+<h1>Name Scrubber</h1>
+<p class="mut">Runs entirely in this browser tab. A Content Security Policy blocks all network requests, so nothing is uploaded. Save your file as CSV first.</p>
+
+<section>
+<h2>1. Load a CSV</h2>
+<input type="file" id="f" accept=".csv,text/csv">
+<p class="mut" id="fname"></p>
+</section>
+
+<section id="s2" hidden>
+<h2>2. Tell the tool what each column is</h2>
+<p class="mut">Roles are guessed from the headings. Change any that are wrong. Use "Free text" for comment columns so that names inside them are replaced too.</p>
+<div class="wrap"><table id="prev"></table></div>
+<div class="row"><label>Existing key file (optional: keeps the same labels across files)<input type="file" id="ek" accept=".csv,text/csv"></label></div>
+<p class="mut" id="ekmsg"></p>
+<button id="go">Scrub and download both files</button>
+<div id="out"></div>
+</section>
+
+<section>
+<h2>3. Reverse: restore the real names</h2>
+<p class="mut">Upload the scrubbed or AI-edited file and the key file. Every Firstname1, Lastname1 and ID1 label is swapped back. Works on CSV and plain text files.</p>
+<div class="row">
+<label>Scrubbed or edited file<input type="file" id="rf" accept=".csv,.txt,text/*"></label>
+<label>Key file<input type="file" id="rk" accept=".csv,text/csv"></label>
+</div>
+<button id="rgo" disabled>Restore names and download</button>
+<p id="rout" class="mut"></p>
+</section>
+
+<script>
+const $=id=>document.getElementById(id);
+const h=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ROLES=[['keep','Keep as is'],['first','First name'],['last','Last name'],['full','Full name'],['num','Student number'],['text','Free text']];
+let rows=[],base='',oldKey=[];
+
+function parseCSV(t){
+  t=t.replace(/^\uFEFF/,'');
+  const r=[];let row=[],f='',q=false;
+  for(let i=0;i<t.length;i++){
+    const c=t[i];
+    if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c=='"')q=true;
+    else if(c==','){row.push(f);f=''}
+    else if(c=='\n'||c=='\r'){if(c=='\r'&&t[i+1]=='\n')i++;row.push(f);r.push(row);row=[];f=''}
+    else f+=c;
+  }
+  if(f!==''||row.length){row.push(f);r.push(row)}
+  return r.filter(x=>x.length>1||x[0]!=='');
+}
+const esc=v=>/[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
+const toCSV=r=>'\uFEFF'+r.map(x=>x.map(esc).join(',')).join('\r\n');
+function dl(name,text){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));
+  a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+function guess(x){
+  const s=x.toLowerCase().replace(/[_\-]/g,' ').trim();
+  if(/^(id|sid)$|(student|pupil|candidate|enrol\w*)\s*(id|number|no\.?|code)/.test(s))return'num';
+  if(/first|given|forename|preferred/.test(s))return'first';
+  if(/last|sur ?name|family/.test(s))return'last';
+  if(/^((student|pupil|full)\s*)*name$|^student$|^pupil$/.test(s))return'full';
+  if(/comment|feedback|note|remark/.test(s))return'text';
+  return'keep';
+}
+
+$('f').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  rows=parseCSV(await file.text());
+  base=file.name.replace(/\.[^.]+$/,'');
+  $('fname').textContent=file.name+': '+(rows.length-1)+' data rows, '+rows[0].length+' columns';
+  const t=$('prev');
+  let html='<tr>'+rows[0].map(x=>'<th>'+h(x)+'</th>').join('')+'</tr><tr>';
+  html+=rows[0].map(x=>{const g=guess(x);return '<td><select class="role" aria-label="Role for '+h(x)+'">'+ROLES.map(r=>'<option value="'+r[0]+'"'+(r[0]==g?' selected':'')+'>'+r[1]+'</option>').join('')+'</select></td>'}).join('')+'</tr>';
+  rows.slice(1,4).forEach(r=>{html+='<tr>'+rows[0].map((_,i)=>'<td>'+h(r[i]??'')+'</td>').join('')+'</tr>'});
+  t.innerHTML=html;
+  $('out').innerHTML='';
+  $('s2').hidden=false;
+};
+
+$('ek').onchange=async e=>{
+  const f=e.target.files[0];oldKey=[];
+  if(f)oldKey=parseCSV(await f.text()).slice(1).map(r=>({n:parseInt(r[0],10),f:r[1]||'',l:r[2]||'',num:r[3]||''})).filter(p=>p.n>0);
+  $('ekmsg').textContent=f?oldKey.length+' students in the existing key.':'';
+};
+
+$('go').onclick=()=>{
+  const H=rows[0],B=rows.slice(1);
+  const roles=[...document.querySelectorAll('.role')].map(s=>s.value);
+  const ix=k=>roles.indexOf(k);
+  const get=(r,k)=>{const i=ix(k);return i<0?'':(r[i]||'').trim()};
+  if(ix('first')<0&&ix('last')<0&&ix('full')<0&&ix('num')<0){$('out').innerHTML='<p class="warn">Choose at least one name or student number column.</p>';return}
+  const info=r=>{
+    let f=get(r,'first'),l=get(r,'last'),fu=get(r,'full');
+    if(fu&&!f&&!l){
+      if(fu.includes(',')){[l,f]=fu.split(',').map(s=>s.trim())}
+      else{const p=fu.split(/\s+/);f=p.shift()||'';l=p.join(' ')}
+    }
+    return{f:f||'',l:l||'',num:get(r,'num')};
+  };
+  const people=new Map(),rowKey=[],present=new Set();
+  let next=1;
+  oldKey.forEach(p=>{people.set(p.num||(p.f+'|'+p.l).toLowerCase(),p);next=Math.max(next,p.n+1)});
+  const before=people.size;
+  B.forEach(r=>{
+    const p=info(r),k=p.num||(p.f+'|'+p.l).toLowerCase();
+    if(!k||k=='|'){rowKey.push(null);return}
+    if(!people.has(k))people.set(k,{n:next++,...p});
+    present.add(k);
+    rowKey.push(k);
+  });
+  // lookup of names for free-text replacement
+  const look=new Map(),ambiguous=new Set();
+  const add=(name,rep)=>{
+    const k=name.toLowerCase();
+    if(k.length<2)return;
+    if(look.has(k)&&look.get(k)!==rep){look.set(k,'[NAME?]');ambiguous.add(name)}
+    else look.set(k,rep);
+  };
+  present.forEach(k=>{const p=people.get(k);
+    if(p.f&&p.l)add(p.f+' '+p.l,'Firstname'+p.n+' Lastname'+p.n);
+    if(p.f)add(p.f,'Firstname'+p.n);
+    if(p.l)add(p.l,'Lastname'+p.n);
+  });
+  const names=[...look.keys()].sort((a,b)=>b.length-a.length).map(n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/\s+/g,'\\s+'));
+  const re=names.length?new RegExp('(?<![\\p{L}\\p{N}])(?:'+names.join('|')+')(?![\\p{L}\\p{N}])','giu'):null;
+  let swaps=0;const left=new Map();
+  const out=B.map((r,ri)=>{
+    const k=rowKey[ri],p=k?people.get(k):null;
+    return H.map((_,i)=>{
+      const v=r[i]??'',role=roles[i];
+      if(role=='first')return p?'Firstname'+p.n:v;
+      if(role=='last')return p?'Lastname'+p.n:v;
+      if(role=='full')return p?'Firstname'+p.n+' Lastname'+p.n:v;
+      if(role=='num')return p?'ID'+p.n:v;
+      if(role=='text'&&re){
+        const nv=v.replace(re,m=>{swaps++;return look.get(m.toLowerCase().replace(/\s+/g,' '))||'[NAME?]'});
+        (nv.replace(/\b(Firstname|Lastname|ID)\d+\b/g,'').match(/(?<=[\p{Ll},;]\s)\p{Lu}\p{Ll}+/gu)||[]).forEach(w=>left.set(w,(left.get(w)||0)+1));
+        return nv;
+      }
+      return v;
+    });
+  });
+  const key=[['n','first','last','number']];
+  [...people.values()].sort((a,b)=>a.n-b.n).forEach(p=>key.push([p.n,p.f,p.l,p.num]));
+  dl('scrubbed_'+base+'.csv',toCSV([H,...out]));
+  setTimeout(()=>dl(oldKey.length?'KEY_updated_keep_private.csv':'KEY_keep_private_'+base+'.csv',toCSV(key)),400);
+  let msg='<p>'+present.size+' students labelled in this file ('+(people.size-before)+' new). '+swaps+' names replaced inside free text columns.</p>';
+  if(ambiguous.size)msg+='<p class="warn">Shared names were replaced with [NAME?] and cannot be restored: '+h([...ambiguous].join(', '))+'</p>';
+  if(left.size){
+    const list=[...left].sort((a,b)=>b[1]-a[1]).slice(0,60).map(x=>h(x[0])).join(', ');
+    msg+='<p class="warn">Capitalised words still in free text (check for nicknames, parents or siblings): '+list+'</p>';
+  }
+  msg+='<p class="mut">Store the key file securely and never upload it anywhere.'+(oldKey.length?' This key includes everyone from the old one, so replace the old key with it.':'')+'</p>';
+  $('out').innerHTML=msg;
+};
+
+// Reverse
+const chk=()=>{$('rgo').disabled=!($('rf').files[0]&&$('rk').files[0])};
+$('rf').onchange=chk;$('rk').onchange=chk;
+$('rgo').onclick=async()=>{
+  const file=$('rf').files[0],kf=$('rk').files[0];
+  const key=parseCSV(await kf.text()).slice(1),map={};
+  key.forEach(r=>{map[r[0]]={first:r[1]||'',last:r[2]||'',num:r[3]||''}});
+  let t=(await file.text()).replace(/^\uFEFF/,''),c=0;
+  t=t.replace(/(?<![\p{L}\p{N}])(Firstname|Lastname|ID)(\d+)(?![\p{L}\p{N}])/gu,(m,a,n)=>{
+    const p=map[n];if(!p)return m;c++;
+    return a=='Firstname'?p.first:a=='Lastname'?p.last:p.num;
+  });
+  dl('restored_'+file.name.replace(/^scrubbed_/,''),'\uFEFF'+t);
+  $('rout').textContent=c+' labels restored.';
+};
+</script>
+</body>
+</html>
